@@ -1,0 +1,264 @@
+{
+  "name": "ArcVault Intake Triage",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "arcvault-intake",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "1f1a1a10-0001-4a11-8a01-000000000001",
+      "name": "Webhook - Intake",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [-1400, 300],
+      "webhookId": "arcvault-intake"
+    },
+    {
+      "parameters": {
+        "jsonMode": "expressionData",
+        "jsonData": "={{ JSON.stringify({ id: $json.body.id, source: $json.body.source, raw_message: $json.body.raw_message, received_at: new Date().toISOString() }) }}",
+        "options": {}
+      },
+      "id": "1f1a1a10-0002-4a11-8a01-000000000002",
+      "name": "Normalize Payload",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [-1180, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={{ $credentials.geminiApi.apiKey }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ contents: [{ parts: [{ text: $node[\"Normalize Payload\"].json.raw_message }] }] , systemInstruction: { parts: [{ text: $('Load Classification Prompt').item.json.prompt }] }, generationConfig: { temperature: 0.1, responseMimeType: \"application/json\" } }) }}",
+        "options": {
+          "timeout": 15000,
+          "retry": { "maxRetries": 2, "waitBetweenRetries": 1000 }
+        }
+      },
+      "id": "1f1a1a10-0003-4a11-8a01-000000000003",
+      "name": "LLM - Classify",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [-960, 180],
+      "onError": "continueErrorOutput",
+      "notesInFlow": true,
+      "notes": "Primary: Gemini 2.0 Flash. Falls back to Groq node on error via the error output."
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.groq.com/openai/v1/chat/completions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "=Bearer {{ $credentials.groqApi.apiKey }}" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: \"llama-3.3-70b-versatile\", temperature: 0.1, response_format: { type: \"json_object\" }, messages: [ { role: \"system\", content: $('Load Classification Prompt').item.json.prompt }, { role: \"user\", content: $node[\"Normalize Payload\"].json.raw_message } ] }) }}",
+        "options": { "timeout": 15000 }
+      },
+      "id": "1f1a1a10-0004-4a11-8a01-000000000004",
+      "name": "LLM - Classify (Fallback: Groq)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [-960, 420]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Loads the classification system prompt (see /prompts/classification.md).\n// Kept as a Code node so the prompt lives in source control and can be\n// version-controlled independently of the n8n canvas.\nconst prompt = $getWorkflowStaticData('global').classificationPrompt || `See prompts/classification.md in the repo. Paste the full system prompt here when importing this workflow.`;\nreturn [{ json: { prompt } }];"
+      },
+      "id": "1f1a1a10-0005-4a11-8a01-000000000005",
+      "name": "Load Classification Prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [-1180, 60]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Merges the primary (Gemini) or fallback (Groq) classification result into\n// a single normalized shape, tolerant of both providers' response envelopes.\nconst input = $input.first().json;\nlet raw;\nif (input.candidates) {\n  raw = input.candidates[0].content.parts[0].text; // Gemini shape\n} else {\n  raw = input.choices[0].message.content; // Groq/OpenAI shape\n}\nconst parsed = JSON.parse(raw);\nreturn [{\n  json: {\n    ...$node[\"Normalize Payload\"].json,\n    category: parsed.category,\n    priority: parsed.priority,\n    confidence: parsed.confidence\n  }\n}];"
+      },
+      "id": "1f1a1a10-0006-4a11-8a01-000000000006",
+      "name": "Parse Classification",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [-740, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const prompt = $getWorkflowStaticData('global').enrichmentPrompt || `See prompts/enrichment.md in the repo. Paste the full system prompt here when importing this workflow.`;\nreturn [{ json: { prompt } }];"
+      },
+      "id": "1f1a1a10-0007-4a11-8a01-000000000007",
+      "name": "Load Enrichment Prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [-520, 60]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={{ $credentials.geminiApi.apiKey }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ contents: [{ parts: [{ text: JSON.stringify({ raw_message: $json.raw_message, category: $json.category }) }] }], systemInstruction: { parts: [{ text: $('Load Enrichment Prompt').item.json.prompt }] }, generationConfig: { temperature: 0.2, responseMimeType: \"application/json\" } }) }}",
+        "options": {
+          "timeout": 15000,
+          "retry": { "maxRetries": 2, "waitBetweenRetries": 1000 }
+        }
+      },
+      "id": "1f1a1a10-0008-4a11-8a01-000000000008",
+      "name": "LLM - Enrich",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [-300, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json.candidates[0].content.parts[0].text;\nconst parsed = JSON.parse(raw);\nreturn [{\n  json: {\n    ...$node[\"Parse Classification\"].json,\n    core_issue: parsed.core_issue,\n    identifiers: parsed.identifiers,\n    urgency_signal: parsed.urgency_signal,\n    summary: parsed.summary\n  }\n}];"
+      },
+      "id": "1f1a1a10-0009-4a11-8a01-000000000009",
+      "name": "Parse Enrichment",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [-80, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "// --- Routing + escalation logic (see architecture.md \"Routing logic\" section) ---\nconst r = $input.first().json;\nconst msg = (r.raw_message || '').toLowerCase();\n\nconst QUEUE_BY_CATEGORY = {\n  'Bug Report': 'Engineering',\n  'Incident/Outage': 'Engineering',\n  'Feature Request': 'Product',\n  'Billing Issue': 'Billing',\n  'Technical Question': /sso|okta|saml|auth|security/.test(msg) ? 'IT-Security' : 'Product'\n};\n\nconst keywordHit = /\\boutage\\b|\\bdown for all users\\b|\\bstopped loading\\b/.test(msg)\n  && /\\bmultiple users\\b|\\ball users\\b|\\bdown\\b/.test(msg);\n\nconst billingDelta = (() => {\n  const amounts = [...msg.matchAll(/\\$([0-9]+(?:,[0-9]{3})*(?:\\.[0-9]+)?)/g)].map(m => parseFloat(m[1].replace(/,/g, '')));\n  if (amounts.length < 2) return 0;\n  return Math.max(...amounts) - Math.min(...amounts);\n})();\n\nconst lowConfidence = r.confidence < 0.70;\nconst billingOverThreshold = r.category === 'Billing Issue' && billingDelta > 500;\n\nconst escalation_flag = lowConfidence || keywordHit || billingOverThreshold;\n\nlet escalation_reason = null;\nif (escalation_flag) {\n  if (keywordHit) escalation_reason = 'Message matches outage escalation criteria (service down, multiple users affected).';\n  else if (billingOverThreshold) escalation_reason = `Billing discrepancy of $${billingDelta.toFixed(2)} exceeds the $500 auto-approval threshold.`;\n  else if (lowConfidence) escalation_reason = `Classification confidence (${r.confidence}) is below the 70% auto-routing threshold.`;\n}\n\nconst destination_queue = escalation_flag ? 'Escalation' : QUEUE_BY_CATEGORY[r.category] || 'Product';\n\nreturn [{\n  json: {\n    ...r,\n    destination_queue,\n    escalation_flag,\n    escalation_reason,\n    processed_at: new Date().toISOString()\n  }\n}];"
+      },
+      "id": "1f1a1a10-000a-4a11-8a01-00000000000a",
+      "name": "Route + Escalation Check",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [140, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [
+            {
+              "id": "1f1a1a10-000b-4a11-8a01-00000000000b",
+              "leftValue": "={{ $json.escalation_flag }}",
+              "rightValue": true,
+              "operator": { "type": "boolean", "operation": "true" }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "1f1a1a10-000c-4a11-8a01-00000000000c",
+      "name": "IF Escalated?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [380, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://webhook.site/YOUR-UNIQUE-ID-HERE",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": { "timeout": 10000 }
+      },
+      "id": "1f1a1a10-000d-4a11-8a01-00000000000d",
+      "name": "Notify Escalation Queue (Webhook.site)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [620, 180]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": { "mode": "list", "value": "YOUR_GOOGLE_SHEET_ID" },
+        "sheetName": { "mode": "name", "value": "Escalation Queue" },
+        "columns": {
+          "mappingMode": "autoMapInputData"
+        },
+        "options": {}
+      },
+      "id": "1f1a1a10-000e-4a11-8a01-00000000000e",
+      "name": "Log to Escalation Sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [860, 180]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": { "mode": "list", "value": "YOUR_GOOGLE_SHEET_ID" },
+        "sheetName": { "mode": "name", "value": "Triage Records" },
+        "columns": {
+          "mappingMode": "autoMapInputData"
+        },
+        "options": {}
+      },
+      "id": "1f1a1a10-000f-4a11-8a01-00000000000f",
+      "name": "Log to Triage Sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [620, 420]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "1f1a1a10-0010-4a11-8a01-000000000010",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.2,
+      "position": [1100, 300]
+    }
+  ],
+  "connections": {
+    "Webhook - Intake": { "main": [[{ "node": "Normalize Payload", "type": "main", "index": 0 }]] },
+    "Normalize Payload": {
+      "main": [[
+        { "node": "Load Classification Prompt", "type": "main", "index": 0 },
+        { "node": "LLM - Classify", "type": "main", "index": 0 }
+      ]]
+    },
+    "LLM - Classify": {
+      "main": [
+        [{ "node": "Parse Classification", "type": "main", "index": 0 }],
+        [{ "node": "LLM - Classify (Fallback: Groq)", "type": "main", "index": 0 }]
+      ]
+    },
+    "LLM - Classify (Fallback: Groq)": { "main": [[{ "node": "Parse Classification", "type": "main", "index": 0 }]] },
+    "Parse Classification": {
+      "main": [[
+        { "node": "Load Enrichment Prompt", "type": "main", "index": 0 },
+        { "node": "LLM - Enrich", "type": "main", "index": 0 }
+      ]]
+    },
+    "LLM - Enrich": { "main": [[{ "node": "Parse Enrichment", "type": "main", "index": 0 }]] },
+    "Parse Enrichment": { "main": [[{ "node": "Route + Escalation Check", "type": "main", "index": 0 }]] },
+    "Route + Escalation Check": { "main": [[{ "node": "IF Escalated?", "type": "main", "index": 0 }]] },
+    "IF Escalated?": {
+      "main": [
+        [
+          { "node": "Notify Escalation Queue (Webhook.site)", "type": "main", "index": 0 }
+        ],
+        [
+          { "node": "Log to Triage Sheet", "type": "main", "index": 0 }
+        ]
+      ]
+    },
+    "Notify Escalation Queue (Webhook.site)": { "main": [[{ "node": "Log to Escalation Sheet", "type": "main", "index": 0 }]] },
+    "Log to Escalation Sheet": { "main": [[{ "node": "Respond to Webhook", "type": "main", "index": 0 }]] },
+    "Log to Triage Sheet": { "main": [[{ "node": "Respond to Webhook", "type": "main", "index": 0 }]] }
+  },
+  "pinData": {},
+  "meta": {
+    "instanceId": "arcvault-triage-assessment"
+  }
+}
