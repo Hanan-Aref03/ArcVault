@@ -67,30 +67,43 @@ State lives in two places only: the n8n execution context while a record is in f
 
 ## Quick start
 
+Nothing in this repo runs on its own — `n8n/workflow.json` is a blueprint, not a live endpoint. It becomes a working pipeline after three things happen, in order: (1) it's imported into an n8n instance, (2) three credentials are created in n8n's UI and attached to their nodes — n8n deliberately never stores API keys inside exported workflow JSON, so this step can't be skipped or scripted, (3) two placeholder strings (a Google Sheet ID, a webhook.site URL) are swapped for your own. Steps 1-4 below are one-time setup; step 5 is what you re-run to test.
+
 ```bash
 git clone https://github.com/Hanan-Aref03/ArcVault.git
 cd ArcVault
 
 # 1. Import the workflow into n8n
 #    n8n → Workflows → Import from File → n8n/workflow.json
-#    Then paste the contents of prompts/classification.md and prompts/enrichment.md
-#    into the "Load Classification Prompt" / "Load Enrichment Prompt" Code nodes.
+#    The prompts are already inlined in the "Load Classification Prompt" /
+#    "Load Enrichment Prompt" Code nodes -- nothing to paste.
 
-# 2. Set n8n credentials
-#    - geminiApi: your Gemini API key (https://aistudio.google.com/apikey)
-#    - groqApi: your Groq API key (fallback model, https://console.groq.com/keys)
-#    - Google Sheets OAuth2 credential, pointed at a sheet with "Triage Records"
-#      and "Escalation Queue" tabs
-#    Replace YOUR_GOOGLE_SHEET_ID and the webhook.site URL placeholders in the
-#    imported workflow with your own.
+# 2. Create 3 credentials in n8n (Credentials → New), then attach each to
+#    its node via the node's Credential dropdown (n8n never exports API
+#    keys inside workflow JSON, so this step is always manual after import):
+#      - "Gemini Query Auth"    -> type "Query Auth"   -> Name: key
+#                                   Value: <your Gemini key, aistudio.google.com/apikey>
+#        attach to: LLM - Classify, LLM - Enrich
+#      - "Groq Header Auth"     -> type "Header Auth"  -> Name: Authorization
+#                                   Value: Bearer <your Groq key, console.groq.com/keys>
+#        attach to: LLM - Classify (Fallback: Groq)
+#      - "Google Sheets account" -> type "Google Sheets OAuth2 API" -> sign in
+#        attach to: Log to Escalation Sheet, Log to Triage Sheet
 
-# 3. Activate the workflow and copy its production Webhook URL
+# 3. In the imported workflow, replace the two placeholder strings:
+#    - YOUR_GOOGLE_SHEET_ID (both Google Sheets nodes) -- the ID from your
+#      sheet's URL; the sheet needs "Triage Records" and "Escalation Queue" tabs
+#    - YOUR-UNIQUE-ID-HERE (Notify Escalation Queue node) -- your own
+#      webhook.site URL, no credential needed
 
-# 4. Send the five sample requests through it
-node scripts/batch_send.js                # real run
-N8N_WEBHOOK_URL=... node scripts/batch_send.js --dry-run   # preview payloads only
+# 4. Activate the workflow (top-right toggle) and copy its Production
+#    Webhook URL from the Webhook - Intake node
 
-# 5. Run the dashboard
+# 5. Send the five sample requests through it
+N8N_WEBHOOK_URL=https://your-instance/webhook/arcvault-intake node scripts/batch_send.js
+N8N_WEBHOOK_URL=... node scripts/batch_send.js --dry-run   # preview payloads only, no network calls
+
+# 6. Run the dashboard
 cd dashboard
 npm install
 npm run dev                                # http://localhost:5173
