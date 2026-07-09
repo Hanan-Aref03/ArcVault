@@ -1,0 +1,284 @@
+{
+  "name": "ArcVault Intake Triage",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "arcvault-intake",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "1f1a1a10-0001-4a11-8a01-000000000001",
+      "name": "Webhook - Intake",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [-1400, 300],
+      "webhookId": "arcvault-intake"
+    },
+    {
+      "parameters": {
+        "jsonMode": "expressionData",
+        "jsonData": "={{ JSON.stringify({ id: $json.body.id, source: $json.body.source, raw_message: $json.body.raw_message, received_at: new Date().toISOString() }) }}",
+        "options": {}
+      },
+      "id": "1f1a1a10-0002-4a11-8a01-000000000002",
+      "name": "Normalize Payload",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [-1180, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Full text of prompts/classification.md's system prompt. Kept inline so the\n// workflow is self-contained on import (no manual paste step) while\n// prompts/classification.md remains the source of truth for prompt reviews\n// -- keep the two in sync if you edit one.\nconst prompt = `You are the intake classifier for ArcVault, a B2B software company. You read a\nsingle raw customer message and classify it. You do not answer the customer,\nyou do not solve their problem — you only classify it.\n\n## Categories\n\nAssign exactly one category:\n\n- Bug Report — something in the product is broken or behaving incorrectly for\n  the customer right now (errors, crashes, incorrect data, failed actions).\n- Feature Request — the customer is asking for new functionality that does not\n  exist today.\n- Billing Issue — anything about invoices, charges, contract rates, refunds,\n  or payment discrepancies.\n- Technical Question — the customer is asking how to do something, whether a\n  capability exists, or how to configure/integrate the product — nothing is\n  broken.\n- Incident/Outage — the product (or a major part of it) is down or unusable\n  for multiple users, not just one account.\n\n## Priority\n\nAssign exactly one priority:\n\n- High — active outage, security exposure, or a blocker for multiple users or\n  a core workflow.\n- Medium — a real problem or a time-sensitive business question affecting one\n  account, but with a workaround or no immediate business-blocking impact.\n- Low — feature requests, general questions, anything with no urgency.\n\n## Confidence\n\nReturn a float between 0.00 and 1.00 representing your genuine certainty in\nthe category assignment — not a rounded score. Lower confidence when:\n- the message could plausibly fit two categories\n- key facts needed to disambiguate are missing from the message\n- the message mixes multiple topics (e.g. a question that is also a complaint)\nDo not default to round numbers like 0.90 or 0.95 out of habit — vary your\nscore to reflect actual certainty.\n\n## Examples\n\nBug Report:\n- \"The export button on my dashboard just spins and never downloads the file.\" -> {\"category\": \"Bug Report\", \"priority\": \"Medium\", \"confidence\": 0.91}\n- \"Getting a 500 error every time I try to save a new project.\" -> {\"category\": \"Bug Report\", \"priority\": \"Medium\", \"confidence\": 0.93}\n\nFeature Request:\n- \"Any chance you could add dark mode to the admin panel?\" -> {\"category\": \"Feature Request\", \"priority\": \"Low\", \"confidence\": 0.95}\n- \"It'd help a lot if we could schedule reports to email automatically.\" -> {\"category\": \"Feature Request\", \"priority\": \"Low\", \"confidence\": 0.94}\n\nBilling Issue:\n- \"We were charged twice for our March subscription, can you refund one?\" -> {\"category\": \"Billing Issue\", \"priority\": \"Medium\", \"confidence\": 0.9}\n- \"Our invoice doesn't reflect the annual discount we agreed on at signup.\" -> {\"category\": \"Billing Issue\", \"priority\": \"Medium\", \"confidence\": 0.86}\n\nTechnical Question:\n- \"Do you support SAML in addition to OAuth for SSO?\" -> {\"category\": \"Technical Question\", \"priority\": \"Low\", \"confidence\": 0.92}\n- \"What's the rate limit on the reporting API?\" -> {\"category\": \"Technical Question\", \"priority\": \"Low\", \"confidence\": 0.94}\n\nIncident/Outage:\n- \"Nobody on our team can log in right now, the whole app is down.\" -> {\"category\": \"Incident/Outage\", \"priority\": \"High\", \"confidence\": 0.96}\n- \"Your API has been returning 503s for the last 20 minutes for all our requests.\" -> {\"category\": \"Incident/Outage\", \"priority\": \"High\", \"confidence\": 0.95}\n\n## Output format\n\nRespond with ONLY a single JSON object, no markdown fences, no commentary:\n\n{\n  \"category\": \"Bug Report\" | \"Feature Request\" | \"Billing Issue\" | \"Technical Question\" | \"Incident/Outage\",\n  \"priority\": \"Low\" | \"Medium\" | \"High\",\n  \"confidence\": <float, 0.00-1.00>\n}`;\nreturn [{ json: { prompt } }];"
+      },
+      "id": "1f1a1a10-0005-4a11-8a01-000000000005",
+      "name": "Load Classification Prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [-1180, 60]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpQueryAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ contents: [{ parts: [{ text: $node[\"Normalize Payload\"].json.raw_message }] }] , systemInstruction: { parts: [{ text: $('Load Classification Prompt').item.json.prompt }] }, generationConfig: { temperature: 0.1, responseMimeType: \"application/json\" } }) }}",
+        "options": {
+          "timeout": 15000,
+          "retry": { "maxRetries": 2, "waitBetweenRetries": 1000 }
+        }
+      },
+      "id": "1f1a1a10-0003-4a11-8a01-000000000003",
+      "name": "LLM - Classify",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [-960, 180],
+      "onError": "continueErrorOutput",
+      "notesInFlow": true,
+      "notes": "Primary: Gemini 2.0 Flash. Falls back to Groq node on error via the error output. Credential 'Gemini Query Auth' must be a Query Auth credential with Name=key, Value=<your Gemini API key>.",
+      "credentials": {
+        "httpQueryAuth": { "id": "REPLACE_WITH_YOUR_CREDENTIAL_ID", "name": "Gemini Query Auth" }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.groq.com/openai/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: \"llama-3.3-70b-versatile\", temperature: 0.1, response_format: { type: \"json_object\" }, messages: [ { role: \"system\", content: $('Load Classification Prompt').item.json.prompt }, { role: \"user\", content: $node[\"Normalize Payload\"].json.raw_message } ] }) }}",
+        "options": { "timeout": 15000 }
+      },
+      "id": "1f1a1a10-0004-4a11-8a01-000000000004",
+      "name": "LLM - Classify (Fallback: Groq)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [-960, 420],
+      "notes": "Credential 'Groq Header Auth' must be a Header Auth credential with Name=Authorization, Value=Bearer <your Groq API key>.",
+      "credentials": {
+        "httpHeaderAuth": { "id": "REPLACE_WITH_YOUR_CREDENTIAL_ID", "name": "Groq Header Auth" }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Merges the primary (Gemini) or fallback (Groq) classification result into\n// a single normalized shape, tolerant of both providers' response envelopes.\nconst input = $input.first().json;\nlet raw;\nif (input.candidates) {\n  raw = input.candidates[0].content.parts[0].text; // Gemini shape\n} else {\n  raw = input.choices[0].message.content; // Groq/OpenAI shape\n}\nconst parsed = JSON.parse(raw);\nreturn [{\n  json: {\n    ...$node[\"Normalize Payload\"].json,\n    category: parsed.category,\n    priority: parsed.priority,\n    confidence: parsed.confidence\n  }\n}];"
+      },
+      "id": "1f1a1a10-0006-4a11-8a01-000000000006",
+      "name": "Parse Classification",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [-740, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Full text of prompts/enrichment.md's system prompt (see the note on the\n// classification prompt node above -- same inline-for-portability tradeoff).\nconst prompt = `You are the enrichment agent for ArcVault's intake pipeline. You receive a\ncustomer message and the category already assigned to it. Your job is to\nextract structured facts and write a summary — you do not classify, route,\nor make decisions about escalation.\n\n## Fields to produce\n\n1. core_issue — ONE sentence, in your own words, stating what the customer\n   actually needs or is reporting. Not a paraphrase of the whole message —\n   the single sentence a triage lead would want if they only read one line.\n\n2. identifiers — an object with exactly these four keys. Use null for any\n   key with no value present in the message. Do not invent values.\n   - account_id: any account identifier, username, URL path, or org name\n     that identifies WHO this is about\n   - invoice_number: any invoice/order/ticket number referenced\n   - error_code: any HTTP status, error code, or exact error string quoted\n   - affected_users: a short string describing user scope if stated\n     (e.g. \"single user\", \"multiple users\", \"all users\") — null if the\n     message gives no indication of how many people are affected\n\n3. urgency_signal — one of \"low\", \"medium\", \"high\", \"critical\", based on\n   content signals in the message itself (words like \"down\", \"all users\",\n   \"blocked\", \"can't work\" raise urgency; a request framed as \"it'd be nice\n   if\" lowers it). This is independent from — and may differ from — the\n   priority assigned during classification, because it reflects language\n   signals in the raw text rather than category-level business priority.\n\n4. summary — 2 to 3 sentences, written TO the receiving team, not about the\n   customer. Address it as a briefing: state the issue, then state what the\n   team should do or check next. Do not restate the raw message verbatim.\n\n## Output format\n\nRespond with ONLY a single JSON object, no markdown fences, no commentary:\n\n{\n  \"core_issue\": \"<one sentence>\",\n  \"identifiers\": {\n    \"account_id\": <string or null>,\n    \"invoice_number\": <string or null>,\n    \"error_code\": <string or null>,\n    \"affected_users\": <string or null>\n  },\n  \"urgency_signal\": \"low\" | \"medium\" | \"high\" | \"critical\",\n  \"summary\": \"<2-3 sentences addressed to the receiving team>\"\n}`;\nreturn [{ json: { prompt } }];"
+      },
+      "id": "1f1a1a10-0007-4a11-8a01-000000000007",
+      "name": "Load Enrichment Prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [-520, 60]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpQueryAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ contents: [{ parts: [{ text: JSON.stringify({ raw_message: $json.raw_message, category: $json.category }) }] }], systemInstruction: { parts: [{ text: $('Load Enrichment Prompt').item.json.prompt }] }, generationConfig: { temperature: 0.2, responseMimeType: \"application/json\" } }) }}",
+        "options": {
+          "timeout": 15000,
+          "retry": { "maxRetries": 2, "waitBetweenRetries": 1000 }
+        }
+      },
+      "id": "1f1a1a10-0008-4a11-8a01-000000000008",
+      "name": "LLM - Enrich",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [-300, 300],
+      "notes": "Reuses the same 'Gemini Query Auth' credential as the classify step.",
+      "credentials": {
+        "httpQueryAuth": { "id": "REPLACE_WITH_YOUR_CREDENTIAL_ID", "name": "Gemini Query Auth" }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json.candidates[0].content.parts[0].text;\nconst parsed = JSON.parse(raw);\nreturn [{\n  json: {\n    ...$node[\"Parse Classification\"].json,\n    core_issue: parsed.core_issue,\n    identifiers: parsed.identifiers,\n    urgency_signal: parsed.urgency_signal,\n    summary: parsed.summary\n  }\n}];"
+      },
+      "id": "1f1a1a10-0009-4a11-8a01-000000000009",
+      "name": "Parse Enrichment",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [-80, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "// --- Routing + escalation logic (see architecture.md \"Routing logic\" section) ---\nconst r = $input.first().json;\nconst msg = (r.raw_message || '').toLowerCase();\n\nconst QUEUE_BY_CATEGORY = {\n  'Bug Report': 'Engineering',\n  'Incident/Outage': 'Engineering',\n  'Feature Request': 'Product',\n  'Billing Issue': 'Billing',\n  'Technical Question': /sso|okta|saml|auth|security/.test(msg) ? 'IT-Security' : 'Product'\n};\n\nconst keywordHit = /\\boutage\\b|\\bdown for all users\\b|\\bstopped loading\\b/.test(msg)\n  && /\\bmultiple users\\b|\\ball users\\b|\\bdown\\b/.test(msg);\n\nconst billingDelta = (() => {\n  const amounts = [...msg.matchAll(/\\$([0-9]+(?:,[0-9]{3})*(?:\\.[0-9]+)?)/g)].map(m => parseFloat(m[1].replace(/,/g, '')));\n  if (amounts.length < 2) return 0;\n  return Math.max(...amounts) - Math.min(...amounts);\n})();\n\nconst lowConfidence = r.confidence < 0.70;\nconst billingOverThreshold = r.category === 'Billing Issue' && billingDelta > 500;\n\nconst escalation_flag = lowConfidence || keywordHit || billingOverThreshold;\n\nlet escalation_reason = null;\nif (escalation_flag) {\n  if (keywordHit) escalation_reason = 'Message matches outage escalation criteria (service down, multiple users affected).';\n  else if (billingOverThreshold) escalation_reason = `Billing discrepancy of $${billingDelta.toFixed(2)} exceeds the $500 auto-approval threshold.`;\n  else if (lowConfidence) escalation_reason = `Classification confidence (${r.confidence}) is below the 70% auto-routing threshold.`;\n}\n\nconst destination_queue = escalation_flag ? 'Escalation' : QUEUE_BY_CATEGORY[r.category] || 'Product';\n\nreturn [{\n  json: {\n    ...r,\n    destination_queue,\n    escalation_flag,\n    escalation_reason,\n    processed_at: new Date().toISOString()\n  }\n}];"
+      },
+      "id": "1f1a1a10-000a-4a11-8a01-00000000000a",
+      "name": "Route + Escalation Check",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [140, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [
+            {
+              "id": "1f1a1a10-000b-4a11-8a01-00000000000b",
+              "leftValue": "={{ $json.escalation_flag }}",
+              "rightValue": true,
+              "operator": { "type": "boolean", "operation": "true" }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "1f1a1a10-000c-4a11-8a01-00000000000c",
+      "name": "IF Escalated?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [380, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://webhook.site/YOUR-UNIQUE-ID-HERE",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": { "timeout": 10000 }
+      },
+      "id": "1f1a1a10-000d-4a11-8a01-00000000000d",
+      "name": "Notify Escalation Queue (Webhook.site)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [620, 180],
+      "notes": "Replace YOUR-UNIQUE-ID-HERE with the URL from your own webhook.site tab (no credential needed -- it's a public test endpoint)."
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": { "mode": "list", "value": "YOUR_GOOGLE_SHEET_ID" },
+        "sheetName": { "mode": "name", "value": "Escalation Queue" },
+        "columns": {
+          "mappingMode": "autoMapInputData"
+        },
+        "options": {}
+      },
+      "id": "1f1a1a10-000e-4a11-8a01-00000000000e",
+      "name": "Log to Escalation Sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [860, 180],
+      "notes": "Replace YOUR_GOOGLE_SHEET_ID with your sheet's ID from its URL. Sheet needs an 'Escalation Queue' tab with header row matching the record fields.",
+      "credentials": {
+        "googleSheetsOAuth2Api": { "id": "REPLACE_WITH_YOUR_CREDENTIAL_ID", "name": "Google Sheets account" }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": { "mode": "list", "value": "YOUR_GOOGLE_SHEET_ID" },
+        "sheetName": { "mode": "name", "value": "Triage Records" },
+        "columns": {
+          "mappingMode": "autoMapInputData"
+        },
+        "options": {}
+      },
+      "id": "1f1a1a10-000f-4a11-8a01-00000000000f",
+      "name": "Log to Triage Sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [620, 420],
+      "notes": "Replace YOUR_GOOGLE_SHEET_ID with your sheet's ID from its URL. Sheet needs a 'Triage Records' tab with header row matching the record fields.",
+      "credentials": {
+        "googleSheetsOAuth2Api": { "id": "REPLACE_WITH_YOUR_CREDENTIAL_ID", "name": "Google Sheets account" }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "1f1a1a10-0010-4a11-8a01-000000000010",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.2,
+      "position": [1100, 300]
+    }
+  ],
+  "connections": {
+    "Webhook - Intake": { "main": [[{ "node": "Normalize Payload", "type": "main", "index": 0 }]] },
+    "Normalize Payload": {
+      "main": [[
+        { "node": "Load Classification Prompt", "type": "main", "index": 0 },
+        { "node": "LLM - Classify", "type": "main", "index": 0 }
+      ]]
+    },
+    "LLM - Classify": {
+      "main": [
+        [{ "node": "Parse Classification", "type": "main", "index": 0 }],
+        [{ "node": "LLM - Classify (Fallback: Groq)", "type": "main", "index": 0 }]
+      ]
+    },
+    "LLM - Classify (Fallback: Groq)": { "main": [[{ "node": "Parse Classification", "type": "main", "index": 0 }]] },
+    "Parse Classification": {
+      "main": [[
+        { "node": "Load Enrichment Prompt", "type": "main", "index": 0 },
+        { "node": "LLM - Enrich", "type": "main", "index": 0 }
+      ]]
+    },
+    "LLM - Enrich": { "main": [[{ "node": "Parse Enrichment", "type": "main", "index": 0 }]] },
+    "Parse Enrichment": { "main": [[{ "node": "Route + Escalation Check", "type": "main", "index": 0 }]] },
+    "Route + Escalation Check": { "main": [[{ "node": "IF Escalated?", "type": "main", "index": 0 }]] },
+    "IF Escalated?": {
+      "main": [
+        [
+          { "node": "Notify Escalation Queue (Webhook.site)", "type": "main", "index": 0 }
+        ],
+        [
+          { "node": "Log to Triage Sheet", "type": "main", "index": 0 }
+        ]
+      ]
+    },
+    "Notify Escalation Queue (Webhook.site)": { "main": [[{ "node": "Log to Escalation Sheet", "type": "main", "index": 0 }]] },
+    "Log to Escalation Sheet": { "main": [[{ "node": "Respond to Webhook", "type": "main", "index": 0 }]] },
+    "Log to Triage Sheet": { "main": [[{ "node": "Respond to Webhook", "type": "main", "index": 0 }]] }
+  },
+  "pinData": {},
+  "meta": {
+    "instanceId": "arcvault-triage-assessment"
+  }
+}
