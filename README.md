@@ -11,54 +11,56 @@ The brief asks for classification, enrichment, routing, and escalation as four *
 ## Architecture
 
 ```
-                                   ┌─────────────────────────┐
-  Email / Web Form / Portal  ───▶  │   n8n Webhook (Intake)  │
-  (batch_send.js simulates it)     └────────────┬─────────────┘
-                                                  │  { id, source, raw_message }
-                                                  ▼
-                                   ┌─────────────────────────┐
-                                   │   Normalize Payload      │
-                                   └────────────┬─────────────┘
-                                                  │
-                          ┌───────────────────────┴───────────────────────┐
-                          ▼                                               │
-              ┌─────────────────────────┐                                │
-              │  LLM · Classify          │  category / priority /        │
-              │  (Gemini 2.0 Flash)      │  confidence                   │
-              │  ↳ fallback: Groq        │                                │
-              └────────────┬─────────────┘                                │
-                          ▼                                               │
-              ┌─────────────────────────┐                                │
-              │  LLM · Enrich            │  core_issue / identifiers /   │
-              │  (Gemini 2.0 Flash)      │  urgency_signal / summary     │
-              └────────────┬─────────────┘                                │
-                          ▼                                               │
-              ┌─────────────────────────┐                                │
-              │  Route + Escalation      │◀── deterministic code node,   │
-              │  Check (Code node)       │    not an LLM call            │
-              └────────────┬─────────────┘                                │
-                          ▼                                               │
-                   ┌──────┴──────┐                                        │
-                   ▼             ▼                                        │
-        ┌─────────────────┐ ┌─────────────────┐                          │
-        │ escalation_flag │ │ escalation_flag  │                          │
-        │   = true         │ │   = false        │                          │
-        └────────┬────────┘ └────────┬────────┘                          │
-                  ▼                    ▼                                   │
-   ┌───────────────────────┐ ┌───────────────────────┐                   │
-   │ Webhook.site           │ │ Google Sheets           │                  │
-   │ (Escalation queue sim) │ │ "Triage Records" tab    │                  │
-   └───────────┬────────────┘ └────────┬────────────────┘                  │
-               ▼                        ▼                                   │
-   ┌───────────────────────┐ ┌───────────────────────┐                   │
-   │ Google Sheets           │ │  (same sheet, routed   │                  │
-   │ "Escalation Queue" tab  │ │   by destination_queue)│                  │
-   └───────────┬────────────┘ └────────┬────────────────┘                  │
-               └────────────┬───────────┘                                   │
-                             ▼                                              │
-                  ┌─────────────────────┐                                  │
-                  │ Respond to Webhook    │ ◀── JSON record returned ──────┘
-                  └─────────────────────┘         to caller (batch_send.js)
+  Email / Web Form / Portal
+  (batch_send.js simulates the three intake channels)
+              │
+              │  POST { id, source, raw_message }
+              ▼
+  ┌──────────────────────────┐
+  │  n8n Webhook · Intake     │
+  └──────────────┬────────────┘
+                 ▼
+  ┌──────────────────────────┐
+  │  Normalize Payload        │
+  └──────────────┬────────────┘
+                 ▼
+  ┌──────────────────────────┐
+  │  LLM · Classify            │  → category, priority, confidence
+  │  Gemini 2.0 Flash           │
+  │  (fallback: Groq/Llama 3.3) │
+  └──────────────┬────────────┘
+                 ▼
+  ┌──────────────────────────┐
+  │  LLM · Enrich               │  → core_issue, identifiers,
+  │  Gemini 2.0 Flash            │    urgency_signal, summary
+  └──────────────┬────────────┘
+                 ▼
+  ┌──────────────────────────┐
+  │  Route + Escalation Check   │  deterministic Code node —
+  │  (plain code, not an LLM)   │  category→queue lookup +
+  └──────────────┬────────────┘  confidence/keyword/$ thresholds
+                 ▼
+        escalation_flag?
+        ┌────────┴────────┐
+       yes                 no
+        │                   │
+        ▼                   ▼
+  ┌─────────────┐   ┌─────────────────┐
+  │ Webhook.site │   │  Google Sheets    │
+  │ (escalation  │   │  "Triage Records" │
+  │  queue sim)  │   │  tab, routed by   │
+  └──────┬───────┘   │  destination_queue│
+         ▼           └────────┬─────────┘
+  ┌─────────────┐             │
+  │ Google Sheets │            │
+  │ "Escalation   │            │
+  │  Queue" tab   │            │
+  └──────┬───────┘             │
+         └───────────┬─────────┘
+                     ▼
+          ┌──────────────────────┐
+          │  Respond to Webhook    │  → JSON record returned
+          └──────────────────────┘     to the caller
 ```
 
 State lives in two places only: the n8n execution context while a record is in flight, and Google Sheets once it lands. There is no database and no queue broker — deliberate, given the throughput this assessment targets. See [architecture.md](architecture.md#production-scale) for what changes at real volume.
@@ -109,22 +111,24 @@ Or connect the repo in the Vercel dashboard, set the root directory to `dashboar
 
 ```
 arcvault-triage/
-├── README.md               this file
-├── architecture.md         system design, routing/escalation rationale, scale plan
+├── README.md                 this file
+├── architecture.md           system design, routing/escalation rationale, scale plan
 ├── n8n/
-│   └── workflow.json        importable n8n workflow (all 6 pipeline steps)
+│   └── workflow.json         importable n8n workflow (all 6 pipeline steps)
 ├── prompts/
-│   ├── classification.md    system prompt + reasoning for the classify step
-│   └── enrichment.md        system prompt + reasoning for the enrich step
+│   ├── classification.md     system prompt + reasoning for the classify step
+│   └── enrichment.md         system prompt + reasoning for the enrich step
 ├── outputs/
-│   └── sample_output.json   all 5 sample records, fully processed
+│   └── sample_output.json    all 5 sample records, fully processed
 ├── scripts/
-│   └── batch_send.js        posts the 5 sample inputs to the n8n webhook
-└── dashboard/                React + Vite + Tailwind demo UI
+│   └── batch_send.js         posts the 5 sample inputs to the n8n webhook
+└── dashboard/                 React + Vite + Tailwind demo UI
     └── src/
-        ├── App.jsx
-        ├── main.jsx
-        └── data/records.json
+        ├── App.jsx            top-level layout, filter state
+        ├── main.jsx           React entry point
+        ├── components/        Badge, StatsBar, FilterBar, RecordCard
+        ├── lib/colors.js       category/priority/queue color mapping
+        └── data/records.json   the 5 processed records (copy of outputs/)
 ```
 
 ## Prompt documentation
