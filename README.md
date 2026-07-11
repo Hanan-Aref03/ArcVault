@@ -99,15 +99,32 @@ cd ArcVault
 # 4. Activate the workflow (top-right toggle) and copy its Production
 #    Webhook URL from the Webhook - Intake node
 
-# 5. Send the five sample requests through it
+# 5. Send the five sample requests through it -- either export the var:
 N8N_WEBHOOK_URL=https://your-instance/webhook/arcvault-intake node scripts/batch_send.js
-N8N_WEBHOOK_URL=... node scripts/batch_send.js --dry-run   # preview payloads only, no network calls
+#    ...or copy .env.example to .env, fill in N8N_WEBHOOK_URL, then just:
+node scripts/batch_send.js
+node scripts/batch_send.js --dry-run   # preview payloads only, no network calls
 
 # 6. Run the dashboard
 cd dashboard
 npm install
 npm run dev                                # http://localhost:5173
 ```
+
+## Credentials & secrets
+
+Two different things are called "credentials" in this repo, and they're stored in two different places:
+
+1. **n8n's own credentials** (Gemini, Groq, Google Sheets OAuth) — these live *inside n8n's encrypted credential vault* (n8n UI → Credentials → New), never in a file in this repo. n8n intentionally strips credentials out of exported workflow JSON, so `n8n/workflow.json` only contains placeholder credential *references* (`REPLACE_WITH_YOUR_CREDENTIAL_ID`) — you create the real credentials once in n8n and attach them to the relevant nodes after importing. See the Quick start table above for exact credential types/fields.
+
+2. **`N8N_WEBHOOK_URL`** — the one secret actual code in this repo reads (`scripts/batch_send.js`). Copy `.env.example` to `.env` and fill it in:
+
+   ```bash
+   cp .env.example .env
+   # edit .env, set N8N_WEBHOOK_URL to your n8n workflow's Production Webhook URL
+   ```
+
+   `.env` is listed in `.gitignore` and is never committed — only the placeholder `.env.example` is tracked. `.env.example` also has scratch fields for `GEMINI_API_KEY` / `GROQ_API_KEY` / `GOOGLE_SHEET_ID` / `WEBHOOK_SITE_URL` so you have one gitignored place to jot them down while setting up n8n, but be clear that **no code in this repo reads those four** — they only matter once pasted into n8n's own credential UI and node parameters.
 
 ## Deploying the dashboard
 
