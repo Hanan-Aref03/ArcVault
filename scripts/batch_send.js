@@ -2,12 +2,44 @@
 // Sends the 5 ArcVault sample intake messages to the n8n webhook in sequence.
 //
 // Usage:
-//   N8N_WEBHOOK_URL=https://your-instance.app.n8n.cloud/webhook/arcvault-intake node scripts/batch_send.js
-//   N8N_WEBHOOK_URL=... node scripts/batch_send.js --dry-run
+//   cp .env.example .env && edit N8N_WEBHOOK_URL in .env, then:
+//   node scripts/batch_send.js
+//   node scripts/batch_send.js --dry-run
 //
-// No dependencies beyond the built-in `fetch` (Node 18+).
+//   ...or skip .env and pass it inline:
+//   N8N_WEBHOOK_URL=https://your-instance.app.n8n.cloud/webhook/arcvault-intake node scripts/batch_send.js
+//
+// No dependencies beyond Node built-ins (fetch, fs, path). CommonJS
+// (require/__dirname) rather than ESM import syntax, so this runs on
+// plain `node scripts/batch_send.js` without needing a package.json
+// with "type": "module" anywhere in the repo.
+
+const { existsSync, readFileSync } = require("node:fs");
+const { join } = require("node:path");
 
 const DELAY_MS = 500;
+
+// Minimal .env loader -- avoids pulling in the `dotenv` package for one
+// variable. Repo-root .env always wins over a stray .env elsewhere on
+// the machine; real environment variables (e.g. exported in CI) take
+// precedence over anything in the file.
+function loadDotEnv() {
+  const envPath = join(__dirname, "..", ".env");
+  if (!existsSync(envPath)) return;
+
+  for (const line of readFileSync(envPath, "utf8").split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const eq = trimmed.indexOf("=");
+    if (eq === -1) continue;
+    const key = trimmed.slice(0, eq).trim();
+    let value = trimmed.slice(eq + 1).trim();
+    if (/^(['"]).*\1$/.test(value)) value = value.slice(1, -1);
+    if (!(key in process.env) && value) process.env[key] = value;
+  }
+}
+
+loadDotEnv();
 
 const SAMPLE_INPUTS = [
   {
